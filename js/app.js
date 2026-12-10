@@ -8,9 +8,10 @@ const AppState = {
   currentView: "home",
 
   async init() {
-    // 0. Auto-upgrade cache check (v3.3 Multilingual)
-    const currentVersion = "3.3";
-    if (localStorage.getItem("techdada_app_v") !== currentVersion) {
+    // 0. Auto-upgrade cache check (v3.4 Fresh Project)
+    const currentVersion = "3.4";
+    const isFreshUpgrade = localStorage.getItem("techdada_app_v") !== currentVersion;
+    if (isFreshUpgrade) {
       TechDadaData.AppStorage.reset();
       localStorage.removeItem("techdada_ai_history");
       localStorage.setItem("techdada_app_v", currentVersion);
@@ -22,6 +23,9 @@ const AppState = {
     try {
       if (window.AppDB) {
         await AppDB.init();
+        if (isFreshUpgrade) {
+          await AppDB.clearAllPDFs();
+        }
       }
     } catch (e) {
       console.warn("AppDB init warning:", e);
@@ -83,8 +87,7 @@ const AppState = {
     const pinError = document.getElementById("adminPinError");
     const pin = pinInput ? pinInput.value.trim() : "";
 
-    // Default PIN: dada123 or blank
-    if (pin === "dada123" || pin === "" || pin === "admin") {
+    if (pin === "ssyy1109") {
       this.isAdminMode = true;
       this.closeRoleSwitcherModal();
       this.updateRoleUI();
@@ -99,7 +102,7 @@ const AppState = {
     } else {
       if (pinError) {
         pinError.classList.remove("hidden");
-        pinError.innerText = "Incorrect PIN! (Default PIN is dada123)";
+        pinError.innerText = "Incorrect PIN! Please try again.";
       }
     }
   },
@@ -201,14 +204,20 @@ const AppState = {
     }
   },
 
-  // 4. Reset All Demo Data
-  resetAllData() {
-    if (confirm("Reset all data to default? This will restore original sample notes and problems.")) {
+  // 4. Reset All Project Data
+  async resetAllData() {
+    if (confirm("Reset all project data? This will clear all uploaded notes, questions, and notifications.")) {
       TechDadaData.AppStorage.reset();
+      if (window.AppDB) {
+        try {
+          await AppDB.clearAllPDFs();
+        } catch (e) {}
+      }
       NotesModule.renderStandards();
       ProblemsModule.renderAdminProblemsList();
       NotificationsModule.updateBadgeCounts();
-      NotificationsModule.showToast("All data reset to initial default state! 🔄", "info");
+      this.renderAdminOverview();
+      NotificationsModule.showToast("All project data has been reset! 🔄", "info");
       this.switchView("home");
     }
   },
