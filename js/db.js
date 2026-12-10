@@ -184,6 +184,35 @@ const AppDB = {
     return true;
   },
 
+  // Clear all stored PDF files
+  async clearAllPDFs() {
+    this.memoryCache = {};
+    try {
+      const keysToRemove = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith("techdada_pdf_")) {
+          keysToRemove.push(k);
+        }
+      }
+      keysToRemove.forEach((k) => localStorage.removeItem(k));
+    } catch (e) {}
+
+    try {
+      const db = await this.ensureDB();
+      if (db) {
+        await new Promise((resolve) => {
+          const tx = db.transaction(["pdf_files"], "readwrite");
+          tx.objectStore("pdf_files").clear();
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+        });
+      }
+    } catch (e) {}
+
+    return true;
+  },
+
   // Convert Data URL to real Blob
   dataURLToBlob(dataURL) {
     if (!dataURL) return null;
