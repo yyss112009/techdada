@@ -45,60 +45,60 @@ const AppDB = {
     return this.ensureDB();
   },
 
+  // Save Data URL directly (used for cloud cache & generated PDFs)
+  async saveDataUrl(noteId, dataUrl, fileName) {
+    if (!dataUrl) return false;
+    const name = fileName || "uploaded_notes.pdf";
+    const type = "application/pdf";
+
+    this.memoryCache[noteId] = {
+      noteId,
+      fileName: name,
+      fileType: type,
+      fileData: dataUrl
+    };
+
+    try {
+      if (dataUrl.length < 4 * 1024 * 1024) {
+        localStorage.setItem(`techdada_pdf_${noteId}`, JSON.stringify({
+          fileName: name,
+          fileType: type,
+          fileData: dataUrl
+        }));
+      }
+    } catch (e) {}
+
+    try {
+      const db = await this.ensureDB();
+      if (db) {
+        await new Promise((resolve) => {
+          const tx = db.transaction(["pdf_files"], "readwrite");
+          tx.objectStore("pdf_files").put({
+            noteId,
+            fileName: name,
+            fileType: type,
+            fileData: dataUrl,
+            updatedAt: new Date().toISOString()
+          });
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+        });
+      }
+    } catch (err) {
+      console.warn("IndexedDB write fallback:", err);
+    }
+
+    return true;
+  },
+
   // Save real uploaded PDF file
   async savePDFFile(noteId, fileBlob, fileName) {
     return new Promise((resolve) => {
       const reader = new FileReader();
-
       reader.onload = async () => {
-        const dataUrl = reader.result;
-        const name = fileName || "uploaded_notes.pdf";
-        const type = fileBlob.type || "application/pdf";
-
-        // 1. Save in memory cache
-        this.memoryCache[noteId] = {
-          noteId,
-          fileName: name,
-          fileType: type,
-          fileData: dataUrl
-        };
-
-        // 2. Save in LocalStorage fallback if size is reasonable (< 4MB)
-        try {
-          if (dataUrl.length < 4 * 1024 * 1024) {
-            localStorage.setItem(`techdada_pdf_${noteId}`, JSON.stringify({
-              fileName: name,
-              fileType: type,
-              fileData: dataUrl
-            }));
-          }
-        } catch (e) {}
-
-        // 3. Save in IndexedDB
-        try {
-          const db = await this.ensureDB();
-          if (db) {
-            const tx = db.transaction(["pdf_files"], "readwrite");
-            const store = tx.objectStore("pdf_files");
-            store.put({
-              noteId,
-              fileName: name,
-              fileType: type,
-              fileData: dataUrl,
-              updatedAt: new Date().toISOString()
-            });
-
-            tx.oncomplete = () => resolve(true);
-            tx.onerror = () => resolve(true);
-            return;
-          }
-        } catch (err) {
-          console.warn("IndexedDB write fallback:", err);
-        }
-
-        resolve(true);
+        const ok = await this.saveDataUrl(noteId, reader.result, fileName || fileBlob.name);
+        resolve(ok);
       };
-
       reader.onerror = () => resolve(false);
       reader.readAsDataURL(fileBlob);
     });

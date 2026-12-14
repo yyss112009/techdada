@@ -21,11 +21,23 @@ const ProblemsModule = {
     const form = document.getElementById("shareProblemForm");
     if (form) form.reset();
     this.removeImagePreview();
+    this.renderMyProblemsList();
 
     if (modal) {
       modal.classList.remove("hidden");
       modal.classList.add("flex");
     }
+    if (window.lucide) lucide.createIcons();
+  },
+
+  escapeHTML(str) {
+    if (!str) return "";
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
   },
 
   closeProblemModal() {
@@ -79,7 +91,7 @@ const ProblemsModule = {
   },
 
   // 3. User submits problem to Dada
-  submitProblem(e) {
+  async submitProblem(e) {
     e.preventDefault();
 
     const name = document.getElementById("problemStudentName").value.trim();
@@ -91,13 +103,17 @@ const ProblemsModule = {
       return;
     }
 
+    const clientId = AppState.getClientId();
+    const rand = Math.random().toString(36).slice(2, 6);
     const newProblem = {
-      id: `prob-${Date.now()}`,
+      id: `prob-${Date.now()}-${rand}`,
+      clientId: clientId,
       studentName: name,
       standard: standard,
       message: message,
       image: this.selectedImageBase64,
       timestamp: new Date().toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" }),
+      createdAt: Date.now(),
       status: "pending",
       reply: null,
       repliedAt: null,
@@ -108,9 +124,20 @@ const ProblemsModule = {
     problems.unshift(newProblem);
     TechDadaData.AppStorage.set("problems", problems);
 
-    // Dispatch Notification to Admin!
-    NotificationsModule.addNotification({
+    if (window.CloudSyncModule && CloudSyncModule.isConfigured()) {
+      try {
+        await CloudSyncModule.saveProblem(newProblem);
+      } catch (err) {
+        console.warn("Failed to sync problem to cloud:", err);
+        NotificationsModule.showToast("Saved locally, but cloud sync failed. Check internet/Firebase setup.", "error");
+      }
+    }
+
+    // Dispatch Notification to Admin (received on Admin's device)!
+    await NotificationsModule.addNotification({
       targetRole: "admin",
+      targetClientId: null,
+      senderClientId: clientId,
       title: "New Student Question Received! 📩",
       message: `${name} (${standard}) sent a problem to Dada: "${message.substring(0, 45)}..."`,
       relatedProblemId: newProblem.id
@@ -121,6 +148,8 @@ const ProblemsModule = {
     NotificationsModule.showToast("Your problem has been sent to Tech Dada! You will get a notification when answered. 🚀", "success");
 
     this.renderAdminProblemsList();
+    this.renderMyProblemsList();
+    if (window.AppState) AppState.renderAdminOverview();
   },
 
   // 4. Admin View: Render List of submitted student problems
@@ -161,14 +190,14 @@ const ProblemsModule = {
           <div class="flex flex-wrap items-start justify-between gap-2 mb-3">
             <div class="flex items-center gap-3">
               <div class="w-10 h-10 rounded-full bg-gradient-to-tr ${isReplied ? 'from-slate-400 to-slate-600' : 'from-indigo-600 to-violet-600'} text-white font-bold text-sm flex items-center justify-center">
-                ${prob.studentName.charAt(0)}
+                ${this.escapeHTML(prob.studentName.charAt(0))}
               </div>
               <div>
-                <h4 class="font-bold text-slate-900 text-sm sm:text-base">${prob.studentName}</h4>
+                <h4 class="font-bold text-slate-900 text-sm sm:text-base">${this.escapeHTML(prob.studentName)}</h4>
                 <div class="flex items-center gap-2 text-xs text-slate-500">
-                  <span class="font-semibold text-indigo-600">${prob.standard}</span>
+                  <span class="font-semibold text-indigo-600">${this.escapeHTML(prob.standard)}</span>
                   <span>•</span>
-                  <span>${prob.timestamp}</span>
+                  <span>${this.escapeHTML(prob.timestamp)}</span>
                 </div>
               </div>
             </div>
@@ -184,7 +213,7 @@ const ProblemsModule = {
 
           <!-- Student Problem Message -->
           <div class="bg-slate-50 rounded-xl p-4 text-xs sm:text-sm text-slate-800 leading-relaxed mb-3 border border-slate-100 whitespace-pre-line">
-            ${prob.message}
+            ${this.escapeHTML(prob.message)}
           </div>
 
           <!-- Problem Image if attached -->
@@ -208,11 +237,11 @@ const ProblemsModule = {
               <div class="flex items-center justify-between font-bold text-emerald-900 mb-1">
                 <span class="flex items-center gap-1.5">
                   <i data-lucide="check-circle" class="w-4 h-4 text-emerald-600"></i>
-                  ${prob.adminName || 'Tech Dada'}'s Answer:
+                  ${this.escapeHTML(prob.adminName || 'Tech Dada')}'s Answer:
                 </span>
-                <span class="text-[11px] font-normal text-emerald-700">${prob.repliedAt || ''}</span>
+                <span class="text-[11px] font-normal text-emerald-700">${this.escapeHTML(prob.repliedAt || '')}</span>
               </div>
-              <p class="leading-relaxed whitespace-pre-line">${prob.reply}</p>
+              <p class="leading-relaxed whitespace-pre-line">${this.escapeHTML(prob.reply)}</p>
             </div>
           ` : ''}
 
@@ -271,7 +300,7 @@ const ProblemsModule = {
   },
 
   // 6. Admin submits Reply
-  submitReply(e) {
+  async submitReply(e) {
     e.preventDefault();
     const problemId = document.getElementById("replyModalProblemId").value;
     const replyText = document.getElementById("replyModalText").value.trim();
@@ -285,16 +314,31 @@ const ProblemsModule = {
     const probIndex = problems.findIndex(p => p.id === problemId);
 
     if (probIndex !== -1) {
+      const repliedAt = new Date().toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
       problems[probIndex].status = "replied";
       problems[probIndex].reply = replyText;
-      problems[probIndex].repliedAt = new Date().toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
+      problems[probIndex].repliedAt = repliedAt;
       problems[probIndex].adminName = "Tech Dada";
 
       TechDadaData.AppStorage.set("problems", problems);
 
-      // Trigger notification for Student!
-      NotificationsModule.addNotification({
+      if (window.CloudSyncModule && CloudSyncModule.isConfigured()) {
+        try {
+          await CloudSyncModule.updateProblem(problemId, {
+            status: "replied",
+            reply: replyText,
+            repliedAt: repliedAt,
+            adminName: "Tech Dada"
+          });
+        } catch (err) {
+          console.warn("Failed to sync reply to cloud:", err);
+        }
+      }
+
+      // Trigger notification strictly for the student clientId who asked this question!
+      await NotificationsModule.addNotification({
         targetRole: "user",
+        targetClientId: problems[probIndex].clientId || "__none__",
         title: "Dada replied to your problem! 🎉",
         message: `${problems[probIndex].studentName}, Tech Dada replied: "${replyText.substring(0, 50)}..."`,
         relatedProblemId: problemId
@@ -302,8 +346,45 @@ const ProblemsModule = {
 
       this.closeReplyModal();
       this.renderAdminProblemsList();
+      this.renderMyProblemsList();
+      if (window.AppState) AppState.renderAdminOverview();
       NotificationsModule.showToast("Reply sent to student successfully! 📩", "success");
     }
+  },
+
+  // Render problems submitted by THIS student device only
+  renderMyProblemsList() {
+    const section = document.getElementById("mySubmittedProblemsSection");
+    const container = document.getElementById("mySubmittedProblemsList");
+    if (!section || !container || !window.AppState) return;
+
+    const myClientId = AppState.getClientId();
+    const problems = TechDadaData.AppStorage.get("problems", TechDadaData.INITIAL_PROBLEMS);
+    const mine = problems.filter((p) => p.clientId === myClientId);
+
+    if (mine.length === 0) {
+      section.classList.add("hidden");
+      container.innerHTML = "";
+      return;
+    }
+
+    section.classList.remove("hidden");
+    container.innerHTML = mine.map((prob) => {
+      const isReplied = prob.status === "replied";
+      return `
+        <div onclick="ProblemsModule.closeProblemModal(); NotificationsModule.showProblemDetailModal('${prob.id}');"
+             class="p-3.5 rounded-2xl border ${isReplied ? "bg-emerald-50/70 border-emerald-200" : "bg-slate-50 border-slate-200"} cursor-pointer hover:shadow-sm transition-all">
+          <div class="flex items-center justify-between gap-2 mb-1">
+            <span class="text-[11px] font-bold ${isReplied ? "text-emerald-700" : "text-amber-700"}">
+              ${isReplied ? "✓ Answered by Dada" : "⌛ Waiting for Dada's reply"}
+            </span>
+            <span class="text-[10px] text-slate-400">${this.escapeHTML(prob.timestamp)}</span>
+          </div>
+          <p class="text-xs font-semibold text-slate-800 line-clamp-2">${this.escapeHTML(prob.message)}</p>
+          ${isReplied ? `<p class="text-[11px] text-emerald-900 mt-1.5 line-clamp-1 font-medium">Reply: ${this.escapeHTML(prob.reply)}</p>` : ""}
+        </div>
+      `;
+    }).join("");
   },
 
   viewFullImage(src) {

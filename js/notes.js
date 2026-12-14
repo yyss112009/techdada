@@ -157,7 +157,7 @@ const NotesModule = {
     this.currentMedium = mediumId;
     this.closeMediumSelector();
 
-    const standardsSection = document.getElementById("standardsSection");
+    const standardsSection = document.getElementById("homeStandardsSection");
     const notesRepoSection = document.getElementById("notesRepositorySection");
 
     if (standardsSection) standardsSection.classList.add("hidden");
@@ -176,7 +176,7 @@ const NotesModule = {
   },
 
   backToStandards() {
-    const standardsSection = document.getElementById("standardsSection");
+    const standardsSection = document.getElementById("homeStandardsSection");
     const notesRepoSection = document.getElementById("notesRepositorySection");
 
     if (notesRepoSection) notesRepoSection.classList.add("hidden");
@@ -395,6 +395,41 @@ const NotesModule = {
     if (window.lucide) lucide.createIcons();
   },
 
+  // Resolve PDF Data URL from local cache, IndexedDB, Cloud, or fallback generator
+  async resolvePDFDataUrl(note) {
+    if (!note) return null;
+    if (note.pdfData) return note.pdfData;
+
+    if (window.AppDB) {
+      try {
+        const stored = await AppDB.getPDFFile(note.id);
+        if (stored && stored.dataUrl) {
+          return stored.dataUrl;
+        }
+      } catch (e) {}
+    }
+
+    if (window.CloudSyncModule && CloudSyncModule.isConfigured()) {
+      const cloudFile = await CloudSyncModule.fetchPDF(note.id);
+      if (cloudFile && cloudFile.dataUrl) {
+        if (window.AppDB) {
+          try {
+            await AppDB.saveDataUrl(note.id, cloudFile.dataUrl, cloudFile.fileName || note.pdfName);
+          } catch (e) {}
+        }
+        return cloudFile.dataUrl;
+      }
+    }
+
+    const generated = this.generateRealPDFDataUrl(note);
+    if (window.AppDB && generated) {
+      try {
+        await AppDB.saveDataUrl(note.id, generated, note.pdfName || `${note.title}.pdf`);
+      } catch (e) {}
+    }
+    return generated;
+  },
+
   // 7. IN-APP PDF VIEWER (Guaranteed to show REAL PDF)
   async viewNotePDF(noteId) {
     const allNotes = TechDadaData.AppStorage.get("notes", TechDadaData.INITIAL_NOTES);
@@ -415,31 +450,21 @@ const NotesModule = {
       subjectEl.textContent = `${note.subject} • ${note.chapter} • ${note.pages || 10} Pages • Uploaded by ${note.author || "Tech Dada"}`;
     }
 
+    if (contentEl) {
+      contentEl.innerHTML = `
+        <div class="w-full h-full min-h-[55vh] flex flex-col items-center justify-center text-slate-500 gap-3">
+          <div class="w-10 h-10 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
+          <p class="text-sm font-bold text-slate-700">Loading PDF Document...</p>
+        </div>
+      `;
+    }
+
     if (modal) {
       modal.classList.remove("hidden");
       modal.classList.add("flex");
     }
 
-    // 1. Get real PDF data URL
-    let pdfDataUrl = note.pdfData;
-
-    // Check AppDB if not in note object
-    if (!pdfDataUrl && window.AppDB) {
-      try {
-        const stored = await AppDB.getPDFFile(note.id);
-        if (stored && stored.dataUrl) {
-          pdfDataUrl = stored.dataUrl;
-          note.pdfData = pdfDataUrl;
-        }
-      } catch (e) {}
-    }
-
-    // If still no PDF data, generate a real PDF document on the fly
-    if (!pdfDataUrl) {
-      pdfDataUrl = this.generateRealPDFDataUrl(note);
-      note.pdfData = pdfDataUrl;
-      TechDadaData.AppStorage.set("notes", allNotes);
-    }
+    const pdfDataUrl = await this.resolvePDFDataUrl(note);
 
     // Setup action buttons
     const fileName = note.pdfName || `${note.title.replace(/[^a-zA-Z0-9_-]/g, "_")}.pdf`;
@@ -486,6 +511,9 @@ const NotesModule = {
     // Increment downloads count
     note.downloads = (note.downloads || 0) + 1;
     TechDadaData.AppStorage.set("notes", allNotes);
+    if (window.CloudSyncModule && CloudSyncModule.isConfigured()) {
+      CloudSyncModule.incrementNoteDownloads(note.id, note.downloads);
+    }
 
     if (window.lucide) lucide.createIcons();
   },
@@ -507,19 +535,7 @@ const NotesModule = {
     let note = allNotes.find((n) => n.id === noteId);
     if (!note) return;
 
-    let pdfDataUrl = note.pdfData;
-    if (!pdfDataUrl && window.AppDB) {
-      try {
-        const stored = await AppDB.getPDFFile(note.id);
-        if (stored && stored.dataUrl) pdfDataUrl = stored.dataUrl;
-      } catch (e) {}
-    }
-
-    if (!pdfDataUrl) {
-      pdfDataUrl = this.generateRealPDFDataUrl(note);
-      note.pdfData = pdfDataUrl;
-      TechDadaData.AppStorage.set("notes", allNotes);
-    }
+    const pdfDataUrl = await this.resolvePDFDataUrl(note);
 
     const fileName = note.pdfName || `${note.title.replace(/[^a-zA-Z0-9_-]/g, "_")}.pdf`;
     this.triggerFileDownload(pdfDataUrl, fileName);
@@ -528,6 +544,9 @@ const NotesModule = {
 
     note.downloads = (note.downloads || 0) + 1;
     TechDadaData.AppStorage.set("notes", allNotes);
+    if (window.CloudSyncModule && CloudSyncModule.isConfigured()) {
+      CloudSyncModule.incrementNoteDownloads(note.id, note.downloads);
+    }
     this.renderNotesList();
   },
 
@@ -784,21 +803,25 @@ startxref
     const pdfFileInput = document.getElementById("noteFormPdfFile");
 
     const isEdit = idInput && idInput.value;
-    const noteId = isEdit ? idInput.value : `note-${Date.now()}`;
+    const rand = Math.random().toString(36).slice(2, 6);
+    const noteId = isEdit ? idInput.value : `note-${Date.now()}-${rand}`;
 
     const allNotes = TechDadaData.AppStorage.get("notes", TechDadaData.INITIAL_NOTES);
     let existingNote = isEdit ? allNotes.find((n) => n.id === noteId) : null;
 
-    let hasRealPdf = existingNote ? !!existingNote.hasRealPdf : false;
     let pdfName = existingNote ? existingNote.pdfName : null;
     let size = existingNote ? existingNote.size : "2.5 MB";
-    let pdfData = existingNote ? existingNote.pdfData : null;
+    let pdfData = null;
 
     // Check if new PDF file was picked
     const uploadedFile = pdfFileInput && pdfFileInput.files ? pdfFileInput.files[0] : null;
 
     if (uploadedFile) {
-      hasRealPdf = true;
+      if (uploadedFile.size > 12 * 1024 * 1024) {
+        alert("Please choose a PDF file smaller than 12 MB for cloud syncing across devices.");
+        return;
+      }
+
       pdfName = uploadedFile.name;
       const sizeMb = (uploadedFile.size / (1024 * 1024)).toFixed(1);
       size = sizeMb > 0 ? `${sizeMb} MB` : `${Math.round(uploadedFile.size / 1024)} KB`;
@@ -811,12 +834,17 @@ startxref
         reader.readAsDataURL(uploadedFile);
       });
 
-      // Also save in AppDB IndexedDB as persistent backup
+      // Also save in AppDB IndexedDB as persistent local cache
       if (window.AppDB && pdfData) {
         try {
-          await AppDB.savePDFFile(noteId, uploadedFile, uploadedFile.name);
+          await AppDB.saveDataUrl(noteId, pdfData, uploadedFile.name);
         } catch (err) {}
       }
+    } else if (existingNote && window.AppDB) {
+      try {
+        const stored = await AppDB.getPDFFile(noteId);
+        if (stored && stored.dataUrl) pdfData = stored.dataUrl;
+      } catch (e) {}
     }
 
     const noteData = {
@@ -832,14 +860,19 @@ startxref
       size: size,
       downloads: existingNote ? existingNote.downloads : 0,
       date: new Date().toISOString().split("T")[0],
+      createdAt: existingNote && existingNote.createdAt ? existingNote.createdAt : Date.now(),
       hasRealPdf: true,
-      pdfName: pdfName || `${titleInput.value.trim()}.pdf`,
-      pdfData: pdfData // Stored directly on note object!
+      pdfName: pdfName || `${titleInput.value.trim()}.pdf`
     };
 
-    // If no file was uploaded, generate a real PDF so every note has a valid PDF
-    if (!noteData.pdfData) {
-      noteData.pdfData = this.generateRealPDFDataUrl(noteData);
+    // If no file was uploaded and none cached, generate a real PDF so every note has a valid PDF
+    if (!pdfData) {
+      pdfData = this.generateRealPDFDataUrl(noteData);
+      if (window.AppDB && pdfData) {
+        try {
+          await AppDB.saveDataUrl(noteId, pdfData, noteData.pdfName);
+        } catch (e) {}
+      }
     }
 
     if (isEdit) {
@@ -850,14 +883,28 @@ startxref
     }
 
     TechDadaData.AppStorage.set("notes", allNotes);
+
+    let cloudSaved = false;
+    if (window.CloudSyncModule && CloudSyncModule.isConfigured()) {
+      try {
+        await CloudSyncModule.saveNote(noteData, uploadedFile || !isEdit ? pdfData : null);
+        cloudSaved = true;
+      } catch (err) {
+        console.warn("Failed to sync note to cloud:", err);
+        NotificationsModule.showToast(`Saved locally, but cloud upload failed: ${err.message}`, "error");
+      }
+    }
+
     this.closeNoteFormModal();
 
-    NotificationsModule.showToast(
-      uploadedFile
-        ? `PDF Note "${noteData.title}" saved with your original uploaded PDF! 📄🎉`
-        : `Note "${noteData.title}" saved with generated PDF!`,
-      "success"
-    );
+    if (!window.CloudSyncModule || !CloudSyncModule.isConfigured() || cloudSaved) {
+      NotificationsModule.showToast(
+        uploadedFile
+          ? `PDF Note "${noteData.title}" saved${cloudSaved ? " & synced to all devices" : ""}! 📄🎉`
+          : `Note "${noteData.title}" saved${cloudSaved ? " & synced" : ""}!`,
+        "success"
+      );
+    }
 
     // Refresh view
     if (this.currentStandard && this.currentMedium) {
@@ -879,6 +926,12 @@ startxref
     if (window.AppDB) {
       try {
         await AppDB.deletePDFFile(noteId);
+      } catch (e) {}
+    }
+
+    if (window.CloudSyncModule && CloudSyncModule.isConfigured()) {
+      try {
+        await CloudSyncModule.deleteNote(noteId);
       } catch (e) {}
     }
 

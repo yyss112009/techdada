@@ -38,38 +38,76 @@ const NotificationsModule = {
     } catch (e) {}
   },
 
+  isNotificationForCurrentSession(notif) {
+    if (!notif) return false;
+    if (AppState.isAdminMode) {
+      return notif.targetRole === "admin";
+    }
+    const myClientId = AppState.getClientId();
+    return (
+      notif.targetRole === "user" &&
+      !!notif.targetClientId &&
+      notif.targetClientId === myClientId
+    );
+  },
+
+  escapeHTML(str) {
+    if (!str) return "";
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
+  },
+
   // 2. Add notification
-  addNotification({ targetRole, title, message, relatedProblemId = null }) {
+  async addNotification({
+    targetRole,
+    targetClientId = null,
+    senderClientId = null,
+    title,
+    message,
+    relatedProblemId = null
+  }) {
     let notifications = TechDadaData.AppStorage.get("notifications", TechDadaData.INITIAL_NOTIFICATIONS);
-    
+    const rand = Math.random().toString(36).slice(2, 6);
+
     const newNotif = {
-      id: `notif-${Date.now()}`,
+      id: `notif-${Date.now()}-${rand}`,
       targetRole: targetRole, // "user" or "admin"
+      targetClientId: targetClientId,
+      senderClientId: senderClientId,
       title: title,
       message: message,
       relatedProblemId: relatedProblemId,
-      timestamp: "Just now",
+      timestamp: new Date().toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" }),
+      createdAt: Date.now(),
       read: false
     };
 
     notifications.unshift(newNotif);
     TechDadaData.AppStorage.set("notifications", notifications);
 
-    this.playNotificationSound();
+    if (this.isNotificationForCurrentSession(newNotif)) {
+      this.playNotificationSound();
+      this.showToast(`${title}: ${message}`, "info");
+    }
     this.updateBadgeCounts();
 
-    const currentRole = AppState.isAdminMode ? "admin" : "user";
-    if (currentRole === targetRole) {
-      this.showToast(`${title}: ${message}`, "info");
+    if (window.CloudSyncModule && CloudSyncModule.isConfigured()) {
+      try {
+        await CloudSyncModule.saveNotification(newNotif);
+      } catch (err) {
+        console.warn("Failed to sync notification to cloud:", err);
+      }
     }
   },
 
   // 3. Update Badge Counts
   updateBadgeCounts() {
     const notifications = TechDadaData.AppStorage.get("notifications", TechDadaData.INITIAL_NOTIFICATIONS);
-    const currentRole = AppState.isAdminMode ? "admin" : "user";
-
-    const unread = notifications.filter(n => n.targetRole === currentRole && !n.read);
+    const unread = notifications.filter((n) => !n.read && this.isNotificationForCurrentSession(n));
 
     const badges = document.querySelectorAll(".notification-badge-count");
     badges.forEach(badge => {
@@ -130,9 +168,7 @@ const NotificationsModule = {
     if (!container) return;
 
     const notifications = TechDadaData.AppStorage.get("notifications", TechDadaData.INITIAL_NOTIFICATIONS);
-    const currentRole = AppState.isAdminMode ? "admin" : "user";
-
-    const filtered = notifications.filter(n => n.targetRole === currentRole);
+    const filtered = notifications.filter((n) => this.isNotificationForCurrentSession(n));
 
     if (filtered.length === 0) {
       container.innerHTML = `
@@ -157,17 +193,17 @@ const NotificationsModule = {
         }" onclick="NotificationsModule.handleClickNotification('${item.id}')">
           <div class="flex items-start justify-between gap-2 mb-1">
             <h5 class="text-sm font-bold text-slate-900 ${item.read ? '' : 'text-indigo-900'}">
-              ${item.title}
+              ${this.escapeHTML(item.title)}
             </h5>
             ${!item.read ? `
               <span class="w-2.5 h-2.5 rounded-full bg-indigo-600 shrink-0 mt-1 animate-ping"></span>
             ` : ''}
           </div>
           <p class="text-xs text-slate-600 leading-relaxed mb-2">
-            ${item.message}
+            ${this.escapeHTML(item.message)}
           </p>
           <div class="flex items-center justify-between text-[11px] text-slate-400">
-            <span>${item.timestamp}</span>
+            <span>${this.escapeHTML(item.timestamp)}</span>
             <span class="text-indigo-600 font-semibold hover:underline">View Details →</span>
           </div>
         </div>
@@ -190,6 +226,10 @@ const NotificationsModule = {
     this.updateBadgeCounts();
     this.renderNotificationsList();
 
+    if (window.CloudSyncModule && CloudSyncModule.isConfigured()) {
+      CloudSyncModule.markNotificationRead(notifId).catch(() => {});
+    }
+
     if (notif.relatedProblemId) {
       this.closeDrawer();
       if (AppState.isAdminMode) {
@@ -206,6 +246,11 @@ const NotificationsModule = {
     const prob = problems.find(p => p.id === problemId);
     if (!prob) return;
 
+    // Ensure a student only views their own problem
+    if (!AppState.isAdminMode && prob.clientId && prob.clientId !== AppState.getClientId()) {
+      return;
+    }
+
     const modal = document.getElementById("userProblemViewModal");
     const container = document.getElementById("userProblemViewContent");
 
@@ -218,12 +263,12 @@ const NotificationsModule = {
             }">
               ${prob.status === 'replied' ? '✓ Answered by Dada' : '⌛ Under Review by Dada'}
             </span>
-            <span class="text-xs text-slate-400">${prob.timestamp}</span>
+            <span class="text-xs text-slate-400">${this.escapeHTML(prob.timestamp)}</span>
           </div>
 
           <div class="bg-slate-50 p-4 rounded-xl border border-slate-200">
             <p class="text-xs font-bold text-slate-500 mb-1">Your Question:</p>
-            <p class="text-sm text-slate-800 whitespace-pre-line">${prob.message}</p>
+            <p class="text-sm text-slate-800 whitespace-pre-line">${this.escapeHTML(prob.message)}</p>
             ${prob.image ? `
               <div class="mt-3">
                 <img src="${prob.image}" alt="Attached problem" class="max-h-48 rounded-lg border">
@@ -237,9 +282,9 @@ const NotificationsModule = {
                 <i data-lucide="check-check" class="w-4 h-4 text-indigo-600"></i>
                 <span>Tech Dada's Solution:</span>
               </div>
-              <p class="text-sm text-indigo-950 leading-relaxed whitespace-pre-line">${prob.reply}</p>
+              <p class="text-sm text-indigo-950 leading-relaxed whitespace-pre-line">${this.escapeHTML(prob.reply)}</p>
               <div class="mt-2 text-right text-[11px] text-indigo-500 font-medium">
-                Replied at: ${prob.repliedAt || ''}
+                Replied at: ${this.escapeHTML(prob.repliedAt || '')}
               </div>
             </div>
           ` : `
@@ -271,10 +316,13 @@ const NotificationsModule = {
 
   markAllAsRead() {
     let notifications = TechDadaData.AppStorage.get("notifications", TechDadaData.INITIAL_NOTIFICATIONS);
-    const currentRole = AppState.isAdminMode ? "admin" : "user";
+    const markedIds = [];
 
-    notifications = notifications.map(n => {
-      if (n.targetRole === currentRole) n.read = true;
+    notifications = notifications.map((n) => {
+      if (this.isNotificationForCurrentSession(n) && !n.read) {
+        n.read = true;
+        markedIds.push(n.id);
+      }
       return n;
     });
 
@@ -282,6 +330,10 @@ const NotificationsModule = {
     this.updateBadgeCounts();
     this.renderNotificationsList();
     this.showToast("All notifications marked as read. ✅", "info");
+
+    if (window.CloudSyncModule && CloudSyncModule.isConfigured() && markedIds.length > 0) {
+      CloudSyncModule.markAllNotificationsRead(markedIds).catch(() => {});
+    }
   },
 
   showToast(message, type = "info") {

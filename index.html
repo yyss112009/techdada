@@ -436,6 +436,46 @@
         </div>
       </div>
 
+      <!-- Cross-Device Cloud Sync (Firebase RTDB) -->
+      <div class="bg-white rounded-3xl p-6 sm:p-8 border border-indigo-200 shadow-sm mb-6">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4 pb-4 border-b border-slate-100">
+          <div>
+            <div class="flex items-center gap-2">
+              <i data-lucide="cloud" class="w-5 h-5 text-indigo-600"></i>
+              <h3 class="text-lg sm:text-xl font-black text-slate-900">Cross-Device Cloud Sync (Firebase)</h3>
+            </div>
+            <p class="text-xs text-slate-500 mt-1">
+              Syncs student questions, targeted replies, notifications, and PDF notes across all devices on GitHub Pages / Netlify / Vercel.
+            </p>
+          </div>
+          <span id="cloudSyncStatusBadge" class="px-3 py-1 rounded-full text-xs font-bold bg-slate-200 text-slate-700">
+            ○ Local Device Only (Not Connected)
+          </span>
+        </div>
+
+        <div class="flex flex-col sm:flex-row gap-2.5">
+          <input id="cloudSyncUrlInput" type="url" placeholder="https://your-project-default-rtdb.firebaseio.com" class="flex-1 px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          <button type="button" onclick="CloudSyncModule.testAndSaveUrl()" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs sm:text-sm shadow transition-colors shrink-0">
+            Save &amp; Connect
+          </button>
+          <button id="cloudSyncCopyLinkBtn" type="button" onclick="CloudSyncModule.copyShareLink()" class="hidden px-4 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-xs sm:text-sm transition-colors shrink-0">
+            Copy Share Link
+          </button>
+          <button id="cloudSyncDisconnectBtn" type="button" onclick="CloudSyncModule.disconnect()" class="hidden px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 font-bold text-xs sm:text-sm transition-colors shrink-0">
+            Disconnect
+          </button>
+        </div>
+
+        <p id="cloudSyncErrorHint" class="hidden text-xs text-rose-600 font-bold mt-2"></p>
+
+        <div class="mt-4 p-4 rounded-2xl bg-indigo-50/60 border border-indigo-100 text-[11px] sm:text-xs text-slate-700 space-y-1">
+          <p class="font-bold text-indigo-900">Quick Setup for All Devices (Free):</p>
+          <p>1. Create a free Firebase project → <strong>Build → Realtime Database → Create Database</strong> (Start in <strong>Test mode</strong>).</p>
+          <p>2. Copy the Database URL (e.g. <code>https://your-app-default-rtdb.firebaseio.com</code>), paste it above, and click <strong>Save &amp; Connect</strong>.</p>
+          <p>3. For permanent automatic sync on every visitor's device, also paste that URL into <code>CLOUD_CONFIG.firebaseDbUrl</code> inside <code>js/data.js</code> and push to GitHub.</p>
+        </div>
+      </div>
+
       <div class="p-6 rounded-2xl bg-slate-100 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs text-slate-500">
         <div>
           <span class="font-bold text-slate-700">Reset Project Data:</span>
@@ -746,6 +786,20 @@
           </button>
         </div>
       </form>
+
+      <!-- Student's Own Submitted Questions & Dada's Replies -->
+      <div id="mySubmittedProblemsSection" class="hidden mt-6 pt-5 border-t border-slate-200">
+        <div class="flex items-center justify-between mb-3">
+          <h4 class="text-sm font-black text-slate-800 flex items-center gap-1.5">
+            <i data-lucide="history" class="w-4 h-4 text-indigo-600"></i>
+            <span>Your Asked Questions</span>
+          </h4>
+          <span class="text-[10px] font-semibold text-slate-400">Visible only on your device</span>
+        </div>
+        <div id="mySubmittedProblemsList" class="space-y-2.5 max-h-60 overflow-y-auto pr-1">
+          <!-- Rendered by ProblemsModule.renderMyProblemsList() -->
+        </div>
+      </div>
     </div>
   </div>
 
@@ -1011,14 +1065,15 @@
     </div>
   </div>
 
-  <!-- ================= SCRIPTS (Cache-Busted v=3.4) ================= -->
-  <script src="js/db.js?v=3.4"></script>
-  <script src="js/data.js?v=3.4"></script>
-  <script src="js/notifications.js?v=3.4"></script>
-  <script src="js/problems.js?v=3.4"></script>
-  <script src="js/notes.js?v=3.4"></script>
-  <script src="js/ai-chat.js?v=3.4"></script>
-  <script src="js/app.js?v=3.4"></script>
+  <!-- ================= SCRIPTS (Cache-Busted v=3.5) ================= -->
+  <script src="js/db.js?v=3.5"></script>
+  <script src="js/data.js?v=3.5"></script>
+  <script src="js/cloud-sync.js?v=3.5"></script>
+  <script src="js/notifications.js?v=3.5"></script>
+  <script src="js/problems.js?v=3.5"></script>
+  <script src="js/notes.js?v=3.5"></script>
+  <script src="js/ai-chat.js?v=3.5"></script>
+  <script src="js/app.js?v=3.5"></script>
 
   <script>
     document.addEventListener("DOMContentLoaded", () => {

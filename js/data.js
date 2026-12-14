@@ -3,6 +3,12 @@
  * Includes Standards, Mediums, Notes, Problems, and Notifications
  */
 
+const CLOUD_CONFIG = {
+  // Paste your Firebase Realtime Database URL below (example: "https://your-project-default-rtdb.firebaseio.com")
+  // so every device automatically syncs student problems, targeted replies, notifications, and PDF notes.
+  firebaseDbUrl: "https://techdada1-default-rtdb.asia-southeast1.firebasedatabase.app"
+};
+
 const DEFAULT_STANDARDS = [
   {
     id: "std-8",
@@ -105,6 +111,7 @@ class AppStorage {
 
 // Global container
 window.TechDadaData = {
+  CLOUD_CONFIG,
   DEFAULT_STANDARDS,
   MEDIUMS,
   INITIAL_NOTES,

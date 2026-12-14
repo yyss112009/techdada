@@ -7,6 +7,22 @@ const AppState = {
   isAdminMode: false,
   currentView: "home",
 
+  getClientId() {
+    const key = "techdada_client_id";
+    let id = localStorage.getItem(key);
+    if (!id) {
+      const rand =
+        window.crypto && window.crypto.randomUUID
+          ? window.crypto.randomUUID()
+          : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+      id = `user_${rand}`;
+      try {
+        localStorage.setItem(key, id);
+      } catch (e) {}
+    }
+    return id;
+  },
+
   async init() {
     // 0. Auto-upgrade cache check (v3.4 Fresh Project)
     const currentVersion = "3.4";
@@ -31,10 +47,16 @@ const AppState = {
       console.warn("AppDB init warning:", e);
     }
 
+    this.getClientId();
+
     NotesModule.init();
     ProblemsModule.init();
     NotificationsModule.init();
     AIChatModule.init();
+
+    if (window.CloudSyncModule) {
+      await CloudSyncModule.init();
+    }
 
     this.setupNavigation();
     this.updateRoleUI();
@@ -80,6 +102,9 @@ const AppState = {
       NotesModule.renderNotesHeader();
       NotesModule.renderNotesList();
     }
+    if (window.CloudSyncModule) {
+      CloudSyncModule.onRoleChanged();
+    }
   },
 
   switchToAdminMode() {
@@ -99,6 +124,11 @@ const AppState = {
         NotesModule.renderNotesList();
       }
       this.renderAdminOverview();
+      if (window.CloudSyncModule) {
+        CloudSyncModule.syncAll({ announceNew: false }).then(() => {
+          CloudSyncModule.onRoleChanged();
+        });
+      }
     } else {
       if (pinError) {
         pinError.classList.remove("hidden");
@@ -160,6 +190,9 @@ const AppState = {
     if (viewName === "admin-panel") {
       this.renderAdminOverview();
       ProblemsModule.renderAdminProblemsList();
+      if (window.CloudSyncModule) {
+        CloudSyncModule.updateStatusUI();
+      }
     }
 
     if (window.lucide) lucide.createIcons();
@@ -213,8 +246,14 @@ const AppState = {
           await AppDB.clearAllPDFs();
         } catch (e) {}
       }
+      if (window.CloudSyncModule) {
+        try {
+          await CloudSyncModule.resetCloudData();
+        } catch (e) {}
+      }
       NotesModule.renderStandards();
       ProblemsModule.renderAdminProblemsList();
+      ProblemsModule.renderMyProblemsList();
       NotificationsModule.updateBadgeCounts();
       this.renderAdminOverview();
       NotificationsModule.showToast("All project data has been reset! 🔄", "info");
