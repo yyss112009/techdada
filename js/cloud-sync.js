@@ -14,6 +14,7 @@ const CloudSyncModule = {
   lastError: null,
   syncCache: { notes: {}, problems: {}, notifications: {} },
   toastedNotifIds: new Set(),
+  pendingLocalNotes: {},
 
   normalizeUrl(rawUrl) {
     if (!rawUrl || typeof rawUrl !== "string") return "";
@@ -252,7 +253,8 @@ const CloudSyncModule = {
   },
 
   applyTreeFromSync(syncTree, { announceNew = true } = {}) {
-    const notes = this.mapToSortedArray(syncTree.notes).map((n) => {
+    const mergedNotesMap = { ...(syncTree.notes || {}), ...this.pendingLocalNotes };
+    const notes = this.mapToSortedArray(mergedNotesMap).map((n) => {
       const copy = { ...n };
       delete copy.pdfData; // Keep localStorage lightweight
       return copy;
@@ -299,6 +301,9 @@ const CloudSyncModule = {
       if (NotesModule.currentStandard && NotesModule.currentMedium) {
         NotesModule.renderSubjectFilterPills();
         NotesModule.renderNotesList();
+      }
+      if (typeof NotesModule.renderAdminNotesList === "function") {
+        NotesModule.renderAdminNotesList();
       }
     }
     if (window.ProblemsModule) {
@@ -380,24 +385,64 @@ const CloudSyncModule = {
     return true;
   },
 
-  async saveNote(noteMeta, pdfDataUrl) {
+  async saveNote(noteMeta, pdfDataUrl, onProgress = null) {
     if (!this.isConfigured()) return false;
-    if (pdfDataUrl) {
-      await this.request(`/pdf_files/${encodeURIComponent(noteMeta.id)}`, {
-        method: "PUT",
-        body: {
-          fileName: noteMeta.pdfName || "study_notes.pdf",
-          dataUrl: pdfDataUrl,
-          updatedAt: Date.now()
+    this.pendingLocalNotes[noteMeta.id] = noteMeta;
+
+    try {
+      if (pdfDataUrl) {
+        const CHUNK_SIZE = 512 * 1024; // 512 KB chunks keep every PUT well below Firebase RTDB ~10MB limit
+        if (pdfDataUrl.length <= 1024 * 1024) {
+          if (onProgress) onProgress(30);
+          await this.request(`/pdf_files/${encodeURIComponent(noteMeta.id)}`, {
+            method: "PUT",
+            body: {
+              fileName: noteMeta.pdfName || "study_notes.pdf",
+              dataUrl: pdfDataUrl,
+              updatedAt: Date.now()
+            }
+          });
+          if (onProgress) onProgress(85);
+        } else {
+          // Clear any previous chunks before uploading new version
+          try {
+            await this.request(`/pdf_files/${encodeURIComponent(noteMeta.id)}`, { method: "DELETE" });
+          } catch (e) {}
+
+          const totalChunks = Math.ceil(pdfDataUrl.length / CHUNK_SIZE);
+          for (let i = 0; i < totalChunks; i++) {
+            const slice = pdfDataUrl.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
+            await this.request(`/pdf_files/${encodeURIComponent(noteMeta.id)}/chunks/${i}`, {
+              method: "PUT",
+              body: slice
+            });
+            if (onProgress) {
+              onProgress(Math.round(((i + 1) / totalChunks) * 85));
+            }
+          }
+
+          await this.request(`/pdf_files/${encodeURIComponent(noteMeta.id)}/meta`, {
+            method: "PUT",
+            body: {
+              fileName: noteMeta.pdfName || "study_notes.pdf",
+              totalChunks: totalChunks,
+              totalLength: pdfDataUrl.length,
+              updatedAt: Date.now()
+            }
+          });
         }
+      }
+
+      this.syncCache.notes[noteMeta.id] = noteMeta;
+      await this.request(`/sync/notes/${encodeURIComponent(noteMeta.id)}`, {
+        method: "PUT",
+        body: noteMeta
       });
+      if (onProgress) onProgress(100);
+      return true;
+    } finally {
+      delete this.pendingLocalNotes[noteMeta.id];
     }
-    this.syncCache.notes[noteMeta.id] = noteMeta;
-    await this.request(`/sync/notes/${encodeURIComponent(noteMeta.id)}`, {
-      method: "PUT",
-      body: noteMeta
-    });
-    return true;
   },
 
   async incrementNoteDownloads(noteId, newCount) {
@@ -416,6 +461,7 @@ const CloudSyncModule = {
 
   async deleteNote(noteId) {
     if (!this.isConfigured()) return false;
+    delete this.pendingLocalNotes[noteId];
     delete this.syncCache.notes[noteId];
     await Promise.all([
       this.request(`/sync/notes/${encodeURIComponent(noteId)}`, { method: "DELETE" }),
@@ -428,8 +474,27 @@ const CloudSyncModule = {
     if (!this.isConfigured()) return null;
     try {
       const res = await this.request(`/pdf_files/${encodeURIComponent(noteId)}`);
-      if (res && res.dataUrl) {
+      if (!res) return null;
+
+      if (res.dataUrl) {
         return res;
+      }
+
+      if (res.meta && res.chunks) {
+        const total = Number(res.meta.totalChunks) || 0;
+        let combined = "";
+        for (let i = 0; i < total; i++) {
+          const chunk = res.chunks[i];
+          if (typeof chunk === "string") {
+            combined += chunk;
+          }
+        }
+        if (combined) {
+          return {
+            fileName: res.meta.fileName || "study_notes.pdf",
+            dataUrl: combined
+          };
+        }
       }
     } catch (e) {
       console.warn("Cloud PDF fetch failed:", e);

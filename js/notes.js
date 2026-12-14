@@ -13,9 +13,11 @@ const NotesModule = {
   activeSubjectFilter: "all",
   searchQuery: "",
   activeNoteInViewer: null,
+  activeBlobUrl: null,
 
   init() {
     this.renderStandards();
+    this.renderAdminNotesList();
     this.setupEventListeners();
   },
 
@@ -465,6 +467,11 @@ const NotesModule = {
     }
 
     const pdfDataUrl = await this.resolvePDFDataUrl(note);
+    const viewerUrl = this.createBlobUrlFromDataUrl(pdfDataUrl) || pdfDataUrl;
+    if (this.activeBlobUrl && this.activeBlobUrl !== viewerUrl) {
+      URL.revokeObjectURL(this.activeBlobUrl);
+    }
+    this.activeBlobUrl = viewerUrl && viewerUrl.startsWith("blob:") ? viewerUrl : null;
 
     // Setup action buttons
     const fileName = note.pdfName || `${note.title.replace(/[^a-zA-Z0-9_-]/g, "_")}.pdf`;
@@ -472,13 +479,12 @@ const NotesModule = {
     if (newTabBtn) {
       newTabBtn.classList.remove("hidden");
       newTabBtn.onclick = () => {
-        const win = window.open();
-        win.document.write(`<iframe src="${pdfDataUrl}" frameborder="0" style="border:0; top:0px; left:0px; bottom:0px; right:0px; width:100%; height:100%;" allowfullscreen></iframe>`);
+        window.open(viewerUrl, "_blank");
       };
     }
 
     if (downloadBtn) {
-      downloadBtn.onclick = () => this.triggerFileDownload(pdfDataUrl, fileName);
+      downloadBtn.onclick = () => this.triggerFileDownload(viewerUrl, fileName);
     }
 
     // Render Real PDF directly in iframe & object
@@ -502,7 +508,7 @@ const NotesModule = {
 
           <!-- Real Native PDF Viewer Container -->
           <div class="flex-1 w-full bg-slate-900 rounded-2xl overflow-hidden shadow-2xl flex flex-col relative min-h-[68vh]">
-            <iframe id="pdfViewerIframe" src="${pdfDataUrl}#toolbar=1&navpanes=1" class="w-full h-full flex-1 border-0" style="min-height: 70vh;" title="PDF Preview"></iframe>
+            <iframe id="pdfViewerIframe" src="${viewerUrl}#toolbar=1&navpanes=1" class="w-full h-full flex-1 border-0" style="min-height: 70vh;" title="PDF Preview"></iframe>
           </div>
         </div>
       `;
@@ -518,6 +524,17 @@ const NotesModule = {
     if (window.lucide) lucide.createIcons();
   },
 
+  createBlobUrlFromDataUrl(dataUrl) {
+    if (!dataUrl || !window.AppDB) return null;
+    try {
+      const blob = AppDB.dataURLToBlob(dataUrl);
+      if (blob) {
+        return URL.createObjectURL(blob);
+      }
+    } catch (e) {}
+    return null;
+  },
+
   closePDFViewer() {
     const modal = document.getElementById("pdfViewerModal");
     if (modal) {
@@ -526,6 +543,10 @@ const NotesModule = {
     }
     const contentEl = document.getElementById("pdfViewerContent");
     if (contentEl) contentEl.innerHTML = "";
+    if (this.activeBlobUrl) {
+      URL.revokeObjectURL(this.activeBlobUrl);
+      this.activeBlobUrl = null;
+    }
     this.activeNoteInViewer = null;
   },
 
@@ -536,9 +557,13 @@ const NotesModule = {
     if (!note) return;
 
     const pdfDataUrl = await this.resolvePDFDataUrl(note);
+    const downloadUrl = this.createBlobUrlFromDataUrl(pdfDataUrl) || pdfDataUrl;
 
     const fileName = note.pdfName || `${note.title.replace(/[^a-zA-Z0-9_-]/g, "_")}.pdf`;
-    this.triggerFileDownload(pdfDataUrl, fileName);
+    this.triggerFileDownload(downloadUrl, fileName);
+    if (downloadUrl && downloadUrl.startsWith("blob:")) {
+      setTimeout(() => URL.revokeObjectURL(downloadUrl), 4000);
+    }
 
     NotificationsModule.showToast(`Downloading real PDF: ${fileName} 📄✨`, "success");
 
@@ -801,118 +826,209 @@ startxref
     const pagesInput = document.getElementById("noteFormPages");
     const descInput = document.getElementById("noteFormDesc");
     const pdfFileInput = document.getElementById("noteFormPdfFile");
+    const submitBtn = document.getElementById("noteFormSubmitBtn");
 
-    const isEdit = idInput && idInput.value;
-    const rand = Math.random().toString(36).slice(2, 6);
-    const noteId = isEdit ? idInput.value : `note-${Date.now()}-${rand}`;
-
-    const allNotes = TechDadaData.AppStorage.get("notes", TechDadaData.INITIAL_NOTES);
-    let existingNote = isEdit ? allNotes.find((n) => n.id === noteId) : null;
-
-    let pdfName = existingNote ? existingNote.pdfName : null;
-    let size = existingNote ? existingNote.size : "2.5 MB";
-    let pdfData = null;
-
-    // Check if new PDF file was picked
-    const uploadedFile = pdfFileInput && pdfFileInput.files ? pdfFileInput.files[0] : null;
-
-    if (uploadedFile) {
-      if (uploadedFile.size > 12 * 1024 * 1024) {
-        alert("Please choose a PDF file smaller than 12 MB for cloud syncing across devices.");
-        return;
-      }
-
-      pdfName = uploadedFile.name;
-      const sizeMb = (uploadedFile.size / (1024 * 1024)).toFixed(1);
-      size = sizeMb > 0 ? `${sizeMb} MB` : `${Math.round(uploadedFile.size / 1024)} KB`;
-
-      // Read file into Data URL synchronously via Promise
-      pdfData = await new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = () => resolve(null);
-        reader.readAsDataURL(uploadedFile);
-      });
-
-      // Also save in AppDB IndexedDB as persistent local cache
-      if (window.AppDB && pdfData) {
-        try {
-          await AppDB.saveDataUrl(noteId, pdfData, uploadedFile.name);
-        } catch (err) {}
-      }
-    } else if (existingNote && window.AppDB) {
-      try {
-        const stored = await AppDB.getPDFFile(noteId);
-        if (stored && stored.dataUrl) pdfData = stored.dataUrl;
-      } catch (e) {}
-    }
-
-    const noteData = {
-      id: noteId,
-      standardId: stdSelect ? stdSelect.value : "std-10",
-      mediumId: medSelect ? medSelect.value : "semi-english",
-      subject: subjInput ? subjInput.value.trim() : "General Science",
-      chapter: chapInput ? chapInput.value.trim() : "Chapter 1",
-      title: titleInput ? titleInput.value.trim() : "Study Notes",
-      pages: pagesInput ? parseInt(pagesInput.value, 10) || 12 : 12,
-      description: descInput ? descInput.value.trim() : "",
-      author: "Tech Dada",
-      size: size,
-      downloads: existingNote ? existingNote.downloads : 0,
-      date: new Date().toISOString().split("T")[0],
-      createdAt: existingNote && existingNote.createdAt ? existingNote.createdAt : Date.now(),
-      hasRealPdf: true,
-      pdfName: pdfName || `${titleInput.value.trim()}.pdf`
+    const setSubmitState = (busy, label) => {
+      if (!submitBtn) return;
+      submitBtn.disabled = busy;
+      submitBtn.classList.toggle("opacity-70", busy);
+      submitBtn.classList.toggle("cursor-not-allowed", busy);
+      submitBtn.innerHTML = busy
+        ? `<span class="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span><span>${label}</span>`
+        : `<i data-lucide="save" class="w-4 h-4"></i><span>Save Note with PDF</span>`;
+      if (!busy && window.lucide) lucide.createIcons();
     };
 
-    // If no file was uploaded and none cached, generate a real PDF so every note has a valid PDF
-    if (!pdfData) {
-      pdfData = this.generateRealPDFDataUrl(noteData);
-      if (window.AppDB && pdfData) {
+    try {
+      const isEdit = idInput && idInput.value;
+      const rand = Math.random().toString(36).slice(2, 6);
+      const noteId = isEdit ? idInput.value : `note-${Date.now()}-${rand}`;
+
+      const allNotes = TechDadaData.AppStorage.get("notes", TechDadaData.INITIAL_NOTES);
+      let existingNote = isEdit ? allNotes.find((n) => n.id === noteId) : null;
+
+      let pdfName = existingNote ? existingNote.pdfName : null;
+      let size = existingNote ? existingNote.size : "2.5 MB";
+      let pdfData = null;
+
+      // Check if new PDF file was picked
+      const uploadedFile = pdfFileInput && pdfFileInput.files ? pdfFileInput.files[0] : null;
+
+      if (uploadedFile) {
+        if (uploadedFile.size > 25 * 1024 * 1024) {
+          alert("Please choose a PDF file smaller than 25 MB.");
+          return;
+        }
+
+        setSubmitState(true, "Reading PDF file...");
+        pdfName = uploadedFile.name;
+        const sizeMb = uploadedFile.size / (1024 * 1024);
+        size = sizeMb >= 0.1 ? `${sizeMb.toFixed(1)} MB` : `${Math.max(1, Math.round(uploadedFile.size / 1024))} KB`;
+
+        // Read file into Data URL synchronously via Promise
+        pdfData = await new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => resolve(null);
+          reader.readAsDataURL(uploadedFile);
+        });
+
+        if (!pdfData) {
+          NotificationsModule.showToast("Could not read the selected PDF file. Please try again.", "error");
+          return;
+        }
+
+        // Also save in AppDB IndexedDB as persistent local cache
+        if (window.AppDB) {
+          try {
+            await AppDB.saveDataUrl(noteId, pdfData, uploadedFile.name);
+          } catch (err) {}
+        }
+      } else if (existingNote && window.AppDB) {
         try {
-          await AppDB.saveDataUrl(noteId, pdfData, noteData.pdfName);
+          const stored = await AppDB.getPDFFile(noteId);
+          if (stored && stored.dataUrl) pdfData = stored.dataUrl;
         } catch (e) {}
       }
-    }
 
-    if (isEdit) {
-      const idx = allNotes.findIndex((n) => n.id === noteId);
-      if (idx !== -1) allNotes[idx] = noteData;
-    } else {
-      allNotes.unshift(noteData);
-    }
+      const noteData = {
+        id: noteId,
+        standardId: stdSelect ? stdSelect.value : "std-10",
+        mediumId: medSelect ? medSelect.value : "semi-english",
+        subject: subjInput ? subjInput.value.trim() : "General Science",
+        chapter: chapInput ? chapInput.value.trim() : "Chapter 1",
+        title: titleInput ? titleInput.value.trim() : "Study Notes",
+        pages: pagesInput ? parseInt(pagesInput.value, 10) || 12 : 12,
+        description: descInput ? descInput.value.trim() : "",
+        author: "Tech Dada",
+        size: size,
+        downloads: existingNote ? existingNote.downloads : 0,
+        date: new Date().toISOString().split("T")[0],
+        createdAt: existingNote && existingNote.createdAt ? existingNote.createdAt : Date.now(),
+        hasRealPdf: true,
+        pdfName: pdfName || `${titleInput.value.trim()}.pdf`
+      };
 
-    TechDadaData.AppStorage.set("notes", allNotes);
-
-    let cloudSaved = false;
-    if (window.CloudSyncModule && CloudSyncModule.isConfigured()) {
-      try {
-        await CloudSyncModule.saveNote(noteData, uploadedFile || !isEdit ? pdfData : null);
-        cloudSaved = true;
-      } catch (err) {
-        console.warn("Failed to sync note to cloud:", err);
-        NotificationsModule.showToast(`Saved locally, but cloud upload failed: ${err.message}`, "error");
+      // If no file was uploaded and none cached, generate a real PDF so every note has a valid PDF
+      if (!pdfData) {
+        setSubmitState(true, "Preparing PDF...");
+        pdfData = this.generateRealPDFDataUrl(noteData);
+        if (window.AppDB && pdfData) {
+          try {
+            await AppDB.saveDataUrl(noteId, pdfData, noteData.pdfName);
+          } catch (e) {}
+        }
       }
+
+      if (isEdit) {
+        const idx = allNotes.findIndex((n) => n.id === noteId);
+        if (idx !== -1) allNotes[idx] = noteData;
+      } else {
+        allNotes.unshift(noteData);
+      }
+
+      TechDadaData.AppStorage.set("notes", allNotes);
+
+      let cloudSaved = false;
+      if (window.CloudSyncModule && CloudSyncModule.isConfigured()) {
+        setSubmitState(true, "Uploading PDF to Cloud... 0%");
+        try {
+          await CloudSyncModule.saveNote(
+            noteData,
+            uploadedFile || !isEdit ? pdfData : null,
+            (pct) => setSubmitState(true, `Uploading PDF to Cloud... ${pct}%`)
+          );
+          cloudSaved = true;
+        } catch (err) {
+          console.warn("Failed to sync note to cloud:", err);
+          NotificationsModule.showToast(`Saved locally, but cloud upload failed: ${err.message}`, "error");
+        }
+      }
+
+      this.closeNoteFormModal();
+
+      if (!window.CloudSyncModule || !CloudSyncModule.isConfigured() || cloudSaved) {
+        NotificationsModule.showToast(
+          uploadedFile
+            ? `PDF Note "${noteData.title}" uploaded${cloudSaved ? " & visible to all students" : ""}! 📄🎉`
+            : `Note "${noteData.title}" saved${cloudSaved ? " & synced" : ""}!`,
+          "success"
+        );
+      }
+
+      // Refresh all views (Standards cards, repository list, and Admin Dashboard notes list)
+      if (this.currentStandard && this.currentMedium) {
+        this.renderSubjectFilterPills();
+        this.renderNotesList();
+      }
+      this.renderStandards();
+      this.renderAdminNotesList();
+      if (window.AppState) AppState.renderAdminOverview();
+    } finally {
+      setSubmitState(false);
+    }
+  },
+
+  // Render Uploaded PDF Notes inside Admin Dashboard
+  renderAdminNotesList() {
+    const container = document.getElementById("adminNotesList");
+    const countBadge = document.getElementById("adminNotesCountBadge");
+    if (!container) return;
+
+    const allNotes = TechDadaData.AppStorage.get("notes", TechDadaData.INITIAL_NOTES);
+    const standards = TechDadaData.AppStorage.get("standards", TechDadaData.DEFAULT_STANDARDS);
+
+    if (countBadge) {
+      countBadge.textContent = `${allNotes.length} Uploaded`;
     }
 
-    this.closeNoteFormModal();
-
-    if (!window.CloudSyncModule || !CloudSyncModule.isConfigured() || cloudSaved) {
-      NotificationsModule.showToast(
-        uploadedFile
-          ? `PDF Note "${noteData.title}" saved${cloudSaved ? " & synced to all devices" : ""}! 📄🎉`
-          : `Note "${noteData.title}" saved${cloudSaved ? " & synced" : ""}!`,
-        "success"
-      );
+    if (allNotes.length === 0) {
+      container.innerHTML = `
+        <div class="py-10 text-center text-slate-400">
+          <i data-lucide="file-plus-2" class="w-10 h-10 mx-auto mb-2 opacity-50"></i>
+          <p class="text-sm font-medium">No PDF notes uploaded yet. Click "+ Add New PDF Note" above to upload.</p>
+        </div>
+      `;
+      if (window.lucide) lucide.createIcons();
+      return;
     }
 
-    // Refresh view
-    if (this.currentStandard && this.currentMedium) {
-      this.renderSubjectFilterPills();
-      this.renderNotesList();
-    }
-    this.renderStandards();
-    if (window.AppState) AppState.renderAdminOverview();
+    container.innerHTML = allNotes.map((note) => {
+      const stdObj = standards.find((s) => s.id === note.standardId);
+      const medObj = TechDadaData.MEDIUMS.find((m) => m.id === note.mediumId);
+      const stdLabel = stdObj ? stdObj.name : note.standardId;
+      const medLabel = medObj ? medObj.name : note.mediumId;
+
+      return `
+        <div class="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 hover:bg-white hover:border-indigo-300 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-1.5 mb-1.5">
+              <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-800">${this.escapeHTML(stdLabel)}</span>
+              <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${note.mediumId === "marathi" ? "bg-amber-100 text-amber-800" : "bg-blue-100 text-blue-800"}">${this.escapeHTML(medLabel)}</span>
+              <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-200 text-slate-700">${this.escapeHTML(note.subject)}</span>
+            </div>
+            <h4 class="font-bold text-slate-900 text-sm sm:text-base truncate">${this.escapeHTML(note.title)}</h4>
+            <p class="text-xs text-slate-500 mt-0.5">
+              ${this.escapeHTML(note.chapter)} • ${this.escapeHTML(note.pdfName || "notes.pdf")} • ${this.escapeHTML(note.size || "")} • ${note.downloads || 0} downloads
+            </p>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button onclick="NotesModule.viewNotePDF('${note.id}')" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1.5">
+              <i data-lucide="eye" class="w-3.5 h-3.5"></i>
+              <span>View PDF</span>
+            </button>
+            <button onclick="NotesModule.openEditNoteModal('${note.id}')" title="Edit Note" class="p-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-800">
+              <i data-lucide="edit-3" class="w-4 h-4"></i>
+            </button>
+            <button onclick="NotesModule.deleteNote('${note.id}')" title="Delete Note" class="p-2 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-700">
+              <i data-lucide="trash-2" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    if (window.lucide) lucide.createIcons();
   },
 
   // 12. Delete Note
@@ -940,6 +1056,7 @@ startxref
     this.renderSubjectFilterPills();
     this.renderNotesList();
     this.renderStandards();
+    this.renderAdminNotesList();
     if (window.AppState) AppState.renderAdminOverview();
   },
 

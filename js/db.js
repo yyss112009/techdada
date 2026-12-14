@@ -82,6 +82,7 @@ const AppDB = {
           });
           tx.oncomplete = () => resolve(true);
           tx.onerror = () => resolve(false);
+          tx.onabort = () => resolve(false);
         });
       }
     } catch (err) {
@@ -206,6 +207,7 @@ const AppDB = {
           tx.objectStore("pdf_files").clear();
           tx.oncomplete = () => resolve(true);
           tx.onerror = () => resolve(false);
+          tx.onabort = () => resolve(false);
         });
       }
     } catch (e) {}

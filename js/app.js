@@ -246,6 +246,7 @@ const AppState = {
     if (viewName === "admin-panel") {
       this.renderAdminOverview();
       ProblemsModule.renderAdminProblemsList();
+      NotesModule.renderAdminNotesList();
       if (window.CloudSyncModule) {
         CloudSyncModule.updateStatusUI();
       }
@@ -308,6 +309,7 @@ const AppState = {
         } catch (e) {}
       }
       NotesModule.renderStandards();
+      NotesModule.renderAdminNotesList();
       ProblemsModule.renderAdminProblemsList();
       ProblemsModule.renderMyProblemsList();
       NotificationsModule.updateBadgeCounts();
