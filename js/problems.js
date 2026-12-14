@@ -143,6 +143,13 @@ const ProblemsModule = {
       relatedProblemId: newProblem.id
     });
 
+    // Also send email notification to Admin (yogeshchitte1109@gmail.com) with direct project link
+    if (window.CloudSyncModule && typeof CloudSyncModule.sendAdminEmailNotification === "function") {
+      CloudSyncModule.sendAdminEmailNotification(newProblem).catch((err) => {
+        console.warn("Admin email notification warning:", err);
+      });
+    }
+
     this.closeProblemModal();
 
     NotificationsModule.showToast("Your problem has been sent to Tech Dada! You will get a notification when answered. 🚀", "success");
@@ -153,11 +160,12 @@ const ProblemsModule = {
   },
 
   // 4. Admin View: Render List of submitted student problems
-  renderAdminProblemsList() {
+  renderAdminProblemsList(highlightProblemId = null) {
     const container = document.getElementById("adminProblemsList");
     const badgeCount = document.getElementById("adminPendingProblemsBadge");
     if (!container) return;
 
+    const targetHighlightId = highlightProblemId || (window.AppState && AppState.highlightedProblemId) || null;
     const problems = TechDadaData.AppStorage.get("problems", TechDadaData.INITIAL_PROBLEMS);
     const pendingCount = problems.filter(p => p.status === "pending").length;
 
@@ -183,9 +191,10 @@ const ProblemsModule = {
 
     container.innerHTML = problems.map(prob => {
       const isReplied = prob.status === "replied";
+      const isHighlighted = targetHighlightId && prob.id === targetHighlightId;
 
       return `
-        <div class="bg-white rounded-2xl p-5 border ${isReplied ? 'border-slate-200' : 'border-indigo-300 shadow-md shadow-indigo-100'} transition-all hover:border-indigo-400">
+        <div data-problem-id="${this.escapeHTML(prob.id)}" class="bg-white rounded-2xl p-5 border ${isHighlighted ? 'border-amber-500 ring-2 ring-amber-400/60 shadow-lg' : isReplied ? 'border-slate-200' : 'border-indigo-300 shadow-md shadow-indigo-100'} transition-all hover:border-indigo-400">
           <!-- Problem Header -->
           <div class="flex flex-wrap items-start justify-between gap-2 mb-3">
             <div class="flex items-center gap-3">

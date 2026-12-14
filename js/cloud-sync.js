@@ -447,6 +447,44 @@ const CloudSyncModule = {
     return true;
   },
 
+  buildAdminDeepLink(problemId) {
+    const cfg = (window.TechDadaData && window.TechDadaData.CLOUD_CONFIG) || {};
+    const baseUrl = window.location.protocol.startsWith("http")
+      ? `${window.location.origin}${window.location.pathname}`
+      : (cfg.publicSiteUrl || "https://yyss112009.github.io/techdada/");
+    return `${baseUrl}?adminProblem=${encodeURIComponent(problemId)}`;
+  },
+
+  async sendAdminEmailNotification(problem) {
+    const cfg = (window.TechDadaData && window.TechDadaData.CLOUD_CONFIG) || {};
+    const adminEmail = cfg.adminEmail || "yogeshchitte1109@gmail.com";
+    const directLink = this.buildAdminDeepLink(problem.id);
+
+    const res = await fetch(`https://formsubmit.co/ajax/${encodeURIComponent(adminEmail)}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Accept": "application/json"
+      },
+      body: JSON.stringify({
+        _subject: `Tech Dada: New Problem from ${problem.studentName} (${problem.standard})`,
+        _template: "table",
+        _captcha: "false",
+        Student_Name: problem.studentName,
+        Standard_Medium: problem.standard,
+        Problem_Message: problem.message,
+        Attached_Image: problem.image ? "Yes (view in Tech Dada Admin Panel)" : "No",
+        Submitted_At: problem.timestamp,
+        Open_In_Tech_Dada: directLink
+      })
+    });
+
+    if (!res.ok) {
+      throw new Error(`Email service HTTP ${res.status}`);
+    }
+    return res.json();
+  },
+
   // ================= ADMIN SETUP UI HELPERS =================
 
   async testAndSaveUrl() {

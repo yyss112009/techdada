@@ -6,7 +6,9 @@
 const CLOUD_CONFIG = {
   // Paste your Firebase Realtime Database URL below (example: "https://your-project-default-rtdb.firebaseio.com")
   // so every device automatically syncs student problems, targeted replies, notifications, and PDF notes.
-  firebaseDbUrl: "https://techdada1-default-rtdb.asia-southeast1.firebasedatabase.app"
+  firebaseDbUrl: "https://techdada1-default-rtdb.asia-southeast1.firebasedatabase.app",
+  adminEmail: "yogeshchitte1109@gmail.com",
+  publicSiteUrl: "https://yyss112009.github.io/techdada/"
 };
 
 const DEFAULT_STANDARDS = [

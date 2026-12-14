@@ -6,6 +6,8 @@
 const AppState = {
   isAdminMode: false,
   currentView: "home",
+  pendingAdminProblemId: null,
+  highlightedProblemId: null,
 
   getClientId() {
     const key = "techdada_client_id";
@@ -58,9 +60,25 @@ const AppState = {
       await CloudSyncModule.init();
     }
 
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const adminProblemId = params.get("adminProblem");
+      if (adminProblemId) {
+        this.pendingAdminProblemId = adminProblemId;
+      }
+    } catch (e) {}
+
     this.setupNavigation();
     this.updateRoleUI();
     this.renderAdminOverview();
+
+    if (this.pendingAdminProblemId) {
+      if (this.isAdminMode) {
+        this.openPendingAdminProblem();
+      } else {
+        this.openRoleSwitcherModal(true);
+      }
+    }
 
     if (window.lucide) {
       lucide.createIcons();
@@ -68,17 +86,24 @@ const AppState = {
   },
 
   // 1. Role Switching (Student vs Admin)
-  openRoleSwitcherModal() {
+  openRoleSwitcherModal(fromEmailLink = false) {
     const modal = document.getElementById("roleSwitcherModal");
     const pinInput = document.getElementById("adminPinInput");
     const pinError = document.getElementById("adminPinError");
+    const deepLinkNotice = document.getElementById("adminDeepLinkNotice");
 
     if (pinInput) pinInput.value = "";
     if (pinError) pinError.classList.add("hidden");
+    if (deepLinkNotice) {
+      deepLinkNotice.classList.toggle("hidden", !(fromEmailLink || this.pendingAdminProblemId));
+    }
 
     if (modal) {
       modal.classList.remove("hidden");
       modal.classList.add("flex");
+      if (pinInput && (fromEmailLink || this.pendingAdminProblemId)) {
+        setTimeout(() => pinInput.focus(), 120);
+      }
     }
   },
 
@@ -107,7 +132,7 @@ const AppState = {
     }
   },
 
-  switchToAdminMode() {
+  async switchToAdminMode() {
     const pinInput = document.getElementById("adminPinInput");
     const pinError = document.getElementById("adminPinError");
     const pin = pinInput ? pinInput.value.trim() : "";
@@ -124,10 +149,12 @@ const AppState = {
         NotesModule.renderNotesList();
       }
       this.renderAdminOverview();
-      if (window.CloudSyncModule) {
-        CloudSyncModule.syncAll({ announceNew: false }).then(() => {
-          CloudSyncModule.onRoleChanged();
-        });
+      if (window.CloudSyncModule && CloudSyncModule.isConfigured()) {
+        await CloudSyncModule.syncAll({ announceNew: false });
+        CloudSyncModule.onRoleChanged();
+      }
+      if (this.pendingAdminProblemId) {
+        this.openPendingAdminProblem();
       }
     } else {
       if (pinError) {
@@ -135,6 +162,35 @@ const AppState = {
         pinError.innerText = "Incorrect PIN! Please try again.";
       }
     }
+  },
+
+  openPendingAdminProblem() {
+    const targetProblemId = this.pendingAdminProblemId;
+    if (!targetProblemId) return;
+
+    this.highlightedProblemId = targetProblemId;
+    this.pendingAdminProblemId = null;
+
+    this.switchView("admin-panel");
+    ProblemsModule.renderAdminProblemsList(targetProblemId);
+    NotificationsModule.openDrawer();
+
+    // Scroll to the target problem card in the Admin Problems Inbox
+    setTimeout(() => {
+      const card = document.querySelector(`[data-problem-id="${CSS.escape(targetProblemId)}"]`);
+      if (card) {
+        card.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }, 250);
+
+    // Clean ?adminProblem= from the address bar without reloading
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has("adminProblem")) {
+        url.searchParams.delete("adminProblem");
+        window.history.replaceState({}, "", url.toString());
+      }
+    } catch (e) {}
   },
 
   updateRoleUI() {
@@ -277,6 +333,16 @@ const AppState = {
       mobileOverlay.addEventListener("click", () => {
         mobileNav.classList.add("-translate-x-full");
         mobileOverlay.classList.add("hidden");
+      });
+    }
+
+    const adminPinInput = document.getElementById("adminPinInput");
+    if (adminPinInput) {
+      adminPinInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          this.switchToAdminMode();
+        }
       });
     }
   }
